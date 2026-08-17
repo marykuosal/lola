@@ -1,0 +1,111 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>lola — review queue</title>
+<style>
+  body { font-family: system-ui, sans-serif; max-width: 640px; margin: 40px auto; padding: 0 16px; color: #222; }
+  h1 { font-size: 1.4rem; }
+  textarea { width: 100%; min-height: 60px; font: inherit; padding: 8px; box-sizing: border-box; }
+  button { cursor: pointer; padding: 6px 12px; border-radius: 6px; border: 1px solid #ccc; background: #f5f5f5; }
+  button:hover { background: #eee; }
+  #toolbar { display: flex; gap: 8px; margin: 8px 0 20px; }
+  .draft { border: 1px solid #ddd; border-radius: 8px; padding: 12px; margin: 12px 0; }
+  .draft.reply { border-left: 4px solid #1da1f2; }
+  .draft .meta { font-size: 0.8rem; color: #777; margin-bottom: 6px; }
+  .draft .text { white-space: pre-wrap; margin-bottom: 8px; }
+  .status-pending { color: #b8860b; }
+  .status-posted { color: #2e7d32; }
+  .moderation-fail { color: #c62828; font-size: 0.85rem; margin-bottom: 8px; }
+</style>
+</head>
+<body>
+<h1>lola — review queue</h1>
+
+<textarea id="prompt" placeholder="Write a prompt for a new draft..."></textarea>
+<div id="toolbar">
+  <button onclick="createDraft()">Generate draft</button>
+  <button onclick="checkMentions()">Check mentions</button>
+  <button onclick="loadDrafts()">Refresh</button>
+</div>
+
+<div id="drafts">Loading…</div>
+
+<script>
+function escapeHtml(str) {
+  const div = document.createElement('div');
+  div.textContent = str;
+  return div.innerHTML;
+}
+
+async function loadDrafts() {
+  const res = await fetch('/drafts');
+  const drafts = await res.json();
+  const container = document.getElementById('drafts');
+
+  if (drafts.length === 0) {
+    container.innerHTML = '<p>No drafts yet.</p>';
+    return;
+  }
+
+  container.innerHTML = drafts.slice().reverse().map(renderDraft).join('');
+}
+
+function renderDraft(d) {
+  const statusClass = d.status === 'posted' ? 'status-posted' : 'status-pending';
+  let html = `<div class="draft${d.reply_to ? ' reply' : ''}">`;
+  html += `<div class="meta">${d.reply_to ? 'Reply to tweet ' + d.reply_to : 'Standalone post'} — <span class="${statusClass}">${d.status}</span></div>`;
+  if (d.mention_text) {
+    html += `<div class="meta">In reply to: "${escapeHtml(d.mention_text)}"</div>`;
+  }
+  html += `<div class="text">${escapeHtml(d.candidate)}</div>`;
+  if (!d.passed_moderation) {
+    html += `<div class="moderation-fail">Failed moderation: ${escapeHtml(d.moderation_reasons.join(', '))}</div>`;
+  }
+  if (d.status === 'posted' && d.tweet) {
+    html += `<div class="meta">Posted: <a href="${d.tweet.url}" target="_blank">${d.tweet.url}</a></div>`;
+  }
+  if (d.status === 'pending' && d.passed_moderation) {
+    html += `<button onclick="approve('${d.id}')">Approve &amp; post</button>`;
+  }
+  html += `</div>`;
+  return html;
+}
+
+async function createDraft() {
+  const promptField = document.getElementById('prompt');
+  const prompt = promptField.value.trim();
+  if (!prompt) return;
+  await fetch('/drafts', {
+    method: 'POST',
+    headers: {'content-type': 'application/json'},
+    body: JSON.stringify({prompt})
+  });
+  promptField.value = '';
+  loadDrafts();
+}
+
+async function checkMentions() {
+  const res = await fetch('/mentions/check', {method: 'POST'});
+  if (!res.ok) {
+    const err = await res.json();
+    alert('Could not check mentions: ' + (err.detail || res.status));
+    return;
+  }
+  loadDrafts();
+}
+
+async function approve(id) {
+  const res = await fetch(`/drafts/${id}/approve`, {method: 'POST'});
+  if (!res.ok) {
+    const err = await res.json();
+    alert('Could not approve: ' + (err.detail || res.status));
+    return;
+  }
+  loadDrafts();
+}
+
+loadDrafts();
+</script>
+</body>
+</html>
